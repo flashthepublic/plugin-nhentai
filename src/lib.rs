@@ -47,12 +47,27 @@ impl PaginatedLookupSourceResult {
     }
 }
 
+/// The version Redseat shows for the plugin: the minor of the crate version
+/// (0.N.0 is version N), so a release can't report an older number.
+const PLUGIN_VERSION: u16 = parse_version(env!("CARGO_PKG_VERSION_MINOR"));
+
+const fn parse_version(digits: &str) -> u16 {
+    let bytes = digits.as_bytes();
+    let mut value = 0u16;
+    let mut i = 0;
+    while i < bytes.len() {
+        value = value * 10 + (bytes[i] - b'0') as u16;
+        i += 1;
+    }
+    value
+}
+
 #[plugin_fn]
 pub fn infos() -> FnResult<Json<PluginInformation>> {
     Ok(Json(PluginInformation {
         name: "nhentai_metadata".into(),
         capabilities: vec![PluginType::LookupMetadata, PluginType::Lookup],
-        version: 21,
+        version: PLUGIN_VERSION,
         interface_version: 1,
         repo: Some("https://github.com/flashthepublic/plugin-nhentai".to_string()),
         publisher: "neckaros".into(),
