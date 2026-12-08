@@ -49,7 +49,7 @@ pub fn build_search_url(
         }
     }
     let mut url = format!(
-        "https://nhentai.net/search/?q={}",
+        "https://nhentai.net/api/v2/search?query={}",
         encode_query_component(&query)
     );
     if let Some(p) = page {
@@ -60,14 +60,67 @@ pub fn build_search_url(
     Some(url)
 }
 
-pub fn parse_search_next_page(html: &str, current_page: u32) -> Option<u32> {
-    let document = Html::parse_document(html);
-    let next_selector = Selector::parse("a.next").ok()?;
-    if document.select(&next_selector).next().is_some() {
-        Some(current_page + 1)
-    } else {
-        None
-    }
+/// One page of `/api/v2/search`: its galleries and the next page, if any.
+#[derive(Debug, Default)]
+pub struct SearchPage {
+    pub galleries: Vec<NhentaiGallery>,
+    pub next_page: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct ApiSearch {
+    #[serde(default)]
+    result: Vec<ApiSearchGallery>,
+    #[serde(default)]
+    num_pages: u32,
+}
+
+#[derive(Deserialize)]
+struct ApiSearchGallery {
+    id: u64,
+    english_title: Option<String>,
+    japanese_title: Option<String>,
+    #[serde(default)]
+    thumbnail: String,
+    num_pages: Option<u32>,
+}
+
+/// Reads a page of `/api/v2/search`. A result without a thumbnail is skipped,
+/// as it has nothing to show or download.
+pub fn parse_search_api_json(json: &str, current_page: u32) -> Option<SearchPage> {
+    let api: ApiSearch = serde_json::from_str(json).ok()?;
+    let galleries: Vec<NhentaiGallery> = api
+        .result
+        .into_iter()
+        .filter_map(|item| {
+            let cover_url = api_asset_url("https://t.nhentai.net", &item.thumbnail);
+            if cover_url.is_empty() {
+                return None;
+            }
+            let gallery_id = item.id.to_string();
+            let title = [item.english_title, item.japanese_title]
+                .into_iter()
+                .flatten()
+                .map(|value| clean_title(&value))
+                .find(|value| !value.is_empty())
+                .unwrap_or_else(|| format!("nhentai {gallery_id}"));
+            Some(NhentaiGallery {
+                id: Some(gallery_id.clone()),
+                title,
+                cover_url: cover_url.clone(),
+                gallery_url: build_gallery_url(&gallery_id),
+                images: vec![cover_url],
+                pages: item.num_pages,
+                ..Default::default()
+            })
+        })
+        .collect();
+    let next_page =
+        (!galleries.is_empty() && current_page < api.num_pages).then_some(current_page + 1);
+    Some(SearchPage {
+        galleries,
+        next_page,
+    })
 }
 
 pub fn build_gallery_url(gallery_id: &str) -> String {
@@ -120,68 +173,6 @@ pub fn parse_lookup_gallery_id(value: &str) -> Option<String> {
     }
 
     extract_gallery_id(trimmed)
-}
-
-pub fn parse_search_html(html: &str) -> Vec<NhentaiGallery> {
-    let document = Html::parse_document(html);
-    let gallery_selector = Selector::parse(".gallery").expect("valid .gallery selector");
-    let caption_selector = Selector::parse(".caption").expect("valid .caption selector");
-    let cover_selector = Selector::parse("a.cover").expect("valid a.cover selector");
-    let image_selector = Selector::parse("img").expect("valid img selector");
-
-    let mut items = Vec::new();
-
-    for gallery in document.select(&gallery_selector) {
-        let title = gallery
-            .select(&caption_selector)
-            .next()
-            .map(|el| clean_title(&el.text().collect::<String>()))
-            .unwrap_or_default();
-
-        if title.is_empty() {
-            continue;
-        }
-
-        let anchor = gallery.select(&cover_selector).next();
-        let href = anchor
-            .as_ref()
-            .and_then(|el| el.value().attr("href"))
-            .unwrap_or_default();
-        let gallery_url = normalize_url(href);
-        if gallery_url.is_empty() {
-            continue;
-        }
-
-        let image = anchor
-            .as_ref()
-            .and_then(|el| el.select(&image_selector).next())
-            .or_else(|| gallery.select(&image_selector).next());
-
-        let cover_url = image
-            .as_ref()
-            .and_then(|el| {
-                el.value()
-                    .attr("data-src")
-                    .or_else(|| el.value().attr("src"))
-            })
-            .map(normalize_url)
-            .unwrap_or_default();
-
-        if cover_url.is_empty() {
-            continue;
-        }
-
-        items.push(NhentaiGallery {
-            id: extract_gallery_id(href),
-            title,
-            cover_url: cover_url.clone(),
-            gallery_url,
-            images: vec![cover_url],
-            ..Default::default()
-        });
-    }
-
-    items
 }
 
 pub fn parse_gallery_html(html: &str, gallery_id: &str) -> Option<NhentaiGallery> {
@@ -991,39 +982,39 @@ mod tests {
     #[test]
     fn build_search_url_does_not_add_implicit_language() {
         let url = build_search_url("soft", None, None).expect("url");
-        assert_eq!(url, "https://nhentai.net/search/?q=soft");
+        assert_eq!(url, "https://nhentai.net/api/v2/search?query=soft");
     }
 
     #[test]
     fn build_search_url_respects_explicit_language() {
         assert_eq!(
             build_search_url("language:japanese tag:color", Some(2), Some("-example")).unwrap(),
-            "https://nhentai.net/search/?q=language%3Ajapanese+tag%3Acolor+-example&page=2"
+            "https://nhentai.net/api/v2/search?query=language%3Ajapanese+tag%3Acolor+-example&page=2"
         );
     }
 
     #[test]
     fn build_search_url_appends_page() {
         let url = build_search_url("soft", Some(3), None).expect("url");
-        assert_eq!(url, "https://nhentai.net/search/?q=soft&page=3");
+        assert_eq!(url, "https://nhentai.net/api/v2/search?query=soft&page=3");
     }
 
     #[test]
     fn build_search_url_page_one_omits_param() {
         let url = build_search_url("soft", Some(1), None).expect("url");
-        assert_eq!(url, "https://nhentai.net/search/?q=soft");
+        assert_eq!(url, "https://nhentai.net/api/v2/search?query=soft");
     }
 
     #[test]
     fn build_search_url_appends_custom_params() {
         let url = build_search_url("soft", None, Some("-yaoi")).expect("url");
-        assert_eq!(url, "https://nhentai.net/search/?q=soft+-yaoi");
+        assert_eq!(url, "https://nhentai.net/api/v2/search?query=soft+-yaoi");
     }
 
     #[test]
     fn build_search_url_ignores_empty_custom_params() {
         let url = build_search_url("soft", None, Some("  ")).expect("url");
-        assert_eq!(url, "https://nhentai.net/search/?q=soft");
+        assert_eq!(url, "https://nhentai.net/api/v2/search?query=soft");
     }
 
     #[test]
@@ -1040,58 +1031,59 @@ mod tests {
     }
 
     #[test]
-    fn parse_search_html_reads_title_cover_and_id() {
-        let html = r#"
-        <div class="gallery">
-          <a class="cover" href="/g/12345/">
-            <img data-src="//t3.nhentai.net/galleries/111/thumb.jpg" />
-          </a>
-          <div class="caption">Soft Sample</div>
-        </div>
-        <div class="gallery">
-          <a class="cover" href="/g/67890/">
-            <img src="/galleries/222/thumb.jpg" />
-          </a>
-          <div class="caption">Another Work</div>
-        </div>
-        "#;
+    fn parse_search_api_json_reads_title_cover_pages_and_id() {
+        let json = r#"{
+            "result": [
+                {"id": 12345, "media_id": "111", "english_title": "[Circle] Soft Sample (Parody)",
+                 "japanese_title": "Japanese Sample", "thumbnail": "galleries/111/thumb.webp",
+                 "num_pages": 24, "tag_ids": [1, 2], "blacklisted": false},
+                {"id": 67890, "media_id": "222", "english_title": "",
+                 "japanese_title": "Another Work", "thumbnail": "galleries/222/thumb.jpg"}
+            ],
+            "num_pages": 3, "per_page": 25, "total": 70
+        }"#;
 
-        let results = parse_search_html(html);
-        assert_eq!(results.len(), 2);
+        let page = parse_search_api_json(json, 1).expect("search page");
+        assert_eq!(page.next_page, Some(2));
+        assert_eq!(page.galleries.len(), 2);
 
-        assert_eq!(results[0].id, Some("12345".to_string()));
-        assert_eq!(results[0].title, "Soft Sample");
+        let first = &page.galleries[0];
+        assert_eq!(first.id, Some("12345".to_string()));
+        assert_eq!(first.title, "Soft Sample");
         assert_eq!(
-            results[0].cover_url,
-            "https://t3.nhentai.net/galleries/111/thumb.jpg"
+            first.cover_url,
+            "https://t.nhentai.net/galleries/111/thumb.webp"
         );
-        assert_eq!(results[0].gallery_url, "https://nhentai.net/g/12345/");
+        assert_eq!(first.images, vec![first.cover_url.clone()]);
+        assert_eq!(first.gallery_url, "https://nhentai.net/g/12345/");
+        assert_eq!(first.pages, Some(24));
 
-        assert_eq!(results[1].id, Some("67890".to_string()));
-        assert_eq!(results[1].title, "Another Work");
-        assert_eq!(
-            results[1].cover_url,
-            "https://nhentai.net/galleries/222/thumb.jpg"
-        );
-        assert_eq!(results[1].gallery_url, "https://nhentai.net/g/67890/");
+        assert_eq!(page.galleries[1].title, "Another Work");
+        assert_eq!(page.galleries[1].pages, None);
     }
 
     #[test]
-    fn parse_search_html_skips_invalid_rows() {
-        let html = r#"
-        <div class="gallery">
-          <a class="cover" href="/g/12345/"></a>
-          <div class="caption">No Image</div>
-        </div>
-        <div class="gallery">
-          <a class="cover" href="/g/98765/">
-            <img src="/galleries/333/thumb.jpg" />
-          </a>
-        </div>
-        "#;
+    fn parse_search_api_json_stops_at_the_last_page() {
+        let json = r#"{"result": [{"id": 1, "english_title": "Last",
+            "thumbnail": "galleries/1/thumb.jpg"}], "num_pages": 3}"#;
+        assert_eq!(parse_search_api_json(json, 3).unwrap().next_page, None);
 
-        let results = parse_search_html(html);
-        assert!(results.is_empty());
+        let empty = r#"{"result": [], "num_pages": 0, "per_page": 25, "total": 0}"#;
+        let page = parse_search_api_json(empty, 1).unwrap();
+        assert!(page.galleries.is_empty());
+        assert_eq!(page.next_page, None);
+    }
+
+    #[test]
+    fn parse_search_api_json_skips_results_without_a_thumbnail() {
+        let json = r#"{"result": [{"id": 1, "english_title": "No Image"},
+            {"id": 2, "english_title": "Shown", "thumbnail": "galleries/2/thumb.jpg"}],
+            "num_pages": 1}"#;
+        let page = parse_search_api_json(json, 1).unwrap();
+        assert_eq!(page.galleries.len(), 1);
+        assert_eq!(page.galleries[0].id, Some("2".to_string()));
+
+        assert!(parse_search_api_json("<html></html>", 1).is_none());
     }
 
     #[test]
