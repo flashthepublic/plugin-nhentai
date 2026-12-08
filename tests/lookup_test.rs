@@ -41,6 +41,17 @@ fn call_lookup(plugin: &mut Plugin, input: &RsLookupWrapper) -> RsLookupMetadata
 }
 
 #[test]
+fn test_infos_reports_the_crate_version() {
+    let mut plugin = build_plugin();
+    let output = plugin
+        .call::<&str, &[u8]>("infos", "")
+        .expect("infos call failed");
+    let infos: serde_json::Value = serde_json::from_slice(output).expect("infos json");
+    let minor: u64 = env!("CARGO_PKG_VERSION_MINOR").parse().unwrap();
+    assert_eq!(infos["version"], minor, "0.N.0 is version N");
+}
+
+#[test]
 fn test_lookup_empty_name_returns_404() {
     let mut plugin = build_plugin();
 
