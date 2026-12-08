@@ -1,6 +1,6 @@
 # nhentai lookup plugin
 
-Uses `rs-plugin-common-interfaces` 0.41.0. Book queries support `name`,
+Uses `rs-plugin-common-interfaces` 0.51.0. Book queries support `name`,
 `author`, `ids`, `people`, `series`, `tags`, and `pageKey` across `lookup`,
 `lookup_metadata`, and `lookup_metadata_images`.
 
