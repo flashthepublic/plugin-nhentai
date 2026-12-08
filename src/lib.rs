@@ -21,7 +21,7 @@ mod search;
 use convert::{nhentai_gallery_to_images, nhentai_gallery_to_result};
 use nhentai::{
     build_gallery_url, build_search_url, parse_gallery_html, parse_lookup_gallery_id,
-    parse_relation_search_term, parse_search_html, parse_search_next_page, NhentaiGallery,
+    parse_relation_search_term, parse_search_api_json, NhentaiGallery,
 };
 use retry::{is_retryable_status, jitter_seed, retry_delay, wait, MAX_HTTP_ATTEMPTS};
 
@@ -94,15 +94,14 @@ fn execute_search_request(
     let url = build_search_url(search, page, custom_search_params)
         .ok_or_else(|| WithReturnCode::new(extism_pdk::Error::msg("Not supported"), 404))?;
 
-    let body = execute_html_request(url)?;
-    let galleries = parse_search_html(&body);
-    let current_page = page.unwrap_or(1);
-    let next_page_key = if galleries.is_empty() {
-        None
-    } else {
-        parse_search_next_page(&body, current_page).map(|p| p.to_string())
-    };
-    Ok((galleries, next_page_key))
+    let body = execute_request(url, "application/json")?;
+    let page = parse_search_api_json(&body, page.unwrap_or(1)).ok_or_else(|| {
+        WithReturnCode::new(
+            extism_pdk::Error::msg("Unexpected nhentai search answer"),
+            500,
+        )
+    })?;
+    Ok((page.galleries, page.next_page.map(|p| p.to_string())))
 }
 
 fn execute_book_search_request(

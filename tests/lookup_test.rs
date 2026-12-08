@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use extism::*;
 use rs_plugin_common_interfaces::{
-    domain::{person::PersonType, rs_ids::RsIds},
+    domain::{book::BookType, person::PersonType, rs_ids::RsIds},
     lookup::{
         RsLookupBook, RsLookupMetadataResult, RsLookupMetadataResults, RsLookupQuery,
         RsLookupSourceResult, RsLookupWrapper,
@@ -269,6 +269,15 @@ fn test_lookup_direct_id_282849_returns_series_relation() {
             serie.id == "nhentai-parody:air-gear" && serie.name.eq_ignore_ascii_case("air gear")
         }),
         "Expected the air gear parody as a series relation"
+    );
+
+    let RsLookupMetadataResult::Book(book) = &first.metadata else {
+        panic!("Expected book metadata");
+    };
+    assert_eq!(
+        book.kind,
+        Some(BookType::Doujinshi),
+        "typed by its category"
     );
 }
 

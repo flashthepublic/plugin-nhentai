@@ -1,6 +1,6 @@
 use rs_plugin_common_interfaces::{
     domain::{
-        book::Book,
+        book::{Book, BookType},
         external_images::{ExternalImage, ImageType},
         person::{Person, PersonType, PersonWithRoles},
         serie::Serie,
@@ -20,6 +20,7 @@ pub fn nhentai_gallery_to_result(item: NhentaiGallery) -> RsLookupMetadataResult
     let people_details = build_people_details(&item.people_details);
     let tag_details = build_tag_details(&item.tag_details);
     let series = build_series(&item.parody_details);
+    let kind = book_type(&item.categories);
 
     let id = item
         .id
@@ -42,7 +43,7 @@ pub fn nhentai_gallery_to_result(item: NhentaiGallery) -> RsLookupMetadataResult
     let book = Book {
         id,
         name: item.title,
-        kind: Some("book".to_string()),
+        kind: Some(kind),
         lang: language_code,
         pages: item.pages,
         params: Some(params),
@@ -101,6 +102,22 @@ pub fn nhentai_gallery_to_images(item: &NhentaiGallery) -> Vec<ExternalImage> {
             ..Default::default()
         })
         .collect()
+}
+
+/// The book type from the gallery's nhentai category: the first one that
+/// names a type, `Book` when there is none.
+fn book_type(categories: &[String]) -> BookType {
+    categories
+        .iter()
+        .map(|category| category.trim().to_ascii_lowercase())
+        .find(|category| !category.is_empty())
+        .map(|category| match category.as_str() {
+            "doujinshi" => BookType::Doujinshi,
+            "manga" => BookType::Manga,
+            "western" => BookType::Comic,
+            _ => BookType::Custom(category),
+        })
+        .unwrap_or(BookType::Book)
 }
 
 fn default_language_code(languages: &[String]) -> Option<String> {
@@ -247,6 +264,7 @@ mod tests {
             assert_eq!(book.id, "nhentai:12345");
             assert_eq!(book.name, "Soft Sample");
             assert_eq!(book.lang, Some("en".to_string()));
+            assert_eq!(book.kind, Some(BookType::Book));
         } else {
             panic!("Expected book metadata");
         }
@@ -261,6 +279,33 @@ mod tests {
             images[0].url.url,
             "https://t3.nhentai.net/galleries/111/thumb.jpg"
         );
+    }
+
+    #[test]
+    fn maps_the_category_to_the_book_type() {
+        let kind = |categories: &[&str]| {
+            let gallery = NhentaiGallery {
+                title: "Typed".to_string(),
+                categories: categories.iter().map(|c| c.to_string()).collect(),
+                ..Default::default()
+            };
+            match nhentai_gallery_to_result(gallery).metadata {
+                RsLookupMetadataResult::Book(book) => book.kind,
+                _ => panic!("Expected book metadata"),
+            }
+        };
+
+        assert_eq!(kind(&["doujinshi"]), Some(BookType::Doujinshi));
+        assert_eq!(kind(&["Manga"]), Some(BookType::Manga));
+        assert_eq!(kind(&["western"]), Some(BookType::Comic));
+        assert_eq!(
+            kind(&["artistcg"]),
+            Some(BookType::Custom("artistcg".to_string()))
+        );
+        assert_eq!(kind(&[]), Some(BookType::Book));
+
+        let wire = serde_json::to_value(kind(&["doujinshi"])).unwrap();
+        assert_eq!(wire, json!("doujinshi"));
     }
 
     #[test]
