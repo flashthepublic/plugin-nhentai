@@ -821,7 +821,10 @@ mod tests {
         assert_eq!(downloads.len(), 2);
         assert_eq!(downloads[0].requests.len(), 2);
         assert_eq!(
-            downloads[0].group_thumbnail.as_ref().map(|t| t.url.as_str()),
+            downloads[0]
+                .group_thumbnail
+                .as_ref()
+                .map(|t| t.url.as_str()),
             Some("https://t.nhentai.net/galleries/1/cover.jpg")
         );
         assert_eq!(downloads[1].requests.len(), 1);
