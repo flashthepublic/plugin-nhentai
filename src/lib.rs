@@ -505,10 +505,10 @@ fn gallery_to_group_download(
 
     RsGroupDownload {
         group: true,
-        group_thumbnail_url: if gallery.cover_url.is_empty() {
+        group_thumbnail: if gallery.cover_url.is_empty() {
             None
         } else {
-            Some(gallery.cover_url.clone())
+            Some(RsRequest::from_url(gallery.cover_url.clone()))
         },
         requests,
         infos,
@@ -821,8 +821,11 @@ mod tests {
         assert_eq!(downloads.len(), 2);
         assert_eq!(downloads[0].requests.len(), 2);
         assert_eq!(
-            downloads[0].group_thumbnail_url,
-            Some("https://t.nhentai.net/galleries/1/cover.jpg".to_string())
+            downloads[0]
+                .group_thumbnail
+                .as_ref()
+                .map(|t| t.url.as_str()),
+            Some("https://t.nhentai.net/galleries/1/cover.jpg")
         );
         assert_eq!(downloads[1].requests.len(), 1);
         assert_eq!(downloads[1].requests[0].mime, Some("image/png".to_string()));
@@ -858,7 +861,7 @@ mod tests {
         };
 
         let download = gallery_to_group_download(gallery, None);
-        assert!(download.group_thumbnail_url.is_none());
+        assert!(download.group_thumbnail.is_none());
         assert!(download.match_type.is_none());
     }
 
